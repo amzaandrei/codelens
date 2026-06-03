@@ -1,0 +1,11 @@
+{
+  "name": "codelens",
+  "private": true,
+  "scripts": {
+    "setup": "npm run setup:mcp && npm run setup:web",
+    "setup:mcp": "cd mcp-server && npm install && npm run build",
+    "setup:web": "cd web && npm install",
+    "dev": "cd web && npm run dev",
+    "build": "npm run setup:mcp && cd web && npm run build"
+  }
+}
