@@ -1,102 +1,93 @@
-"use client";
+"use client"
+
+import { Bot } from "lucide-react"
+import { Card } from "@/components/ui/card"
 
 interface Props {
-  text: string;
+  text: string
 }
 
 export function AnalysisResult({ text }: Props) {
-  const lines = text.split("\n");
+  const lines = text.split("\n")
 
   return (
-    <div style={{
-      borderRadius: 10, border: "1px solid var(--border)",
-      background: "var(--surface)", overflow: "hidden",
-    }}>
-      <div style={{
-        padding: "10px 14px",
-        background: "var(--surface-2)",
-        borderBottom: "1px solid var(--border)",
-        fontSize: 13, fontWeight: 600, display: "flex", gap: 8, alignItems: "center",
-      }}>
-        <span>🤖</span> Claude&apos;s Analysis
+    <Card className="overflow-hidden p-0">
+      <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2.5 text-sm font-semibold">
+        <Bot className="h-4 w-4 text-primary" /> Claude&apos;s Analysis
       </div>
-      <div style={{ padding: "14px 16px" }}>
-        {lines.map((line, i) => <RenderLine key={i} line={line} />)}
+      <div className="px-4 py-3.5">
+        {lines.map((line, i) => (
+          <RenderLine key={i} line={line} />
+        ))}
       </div>
-    </div>
-  );
+    </Card>
+  )
 }
 
 function RenderLine({ line }: { line: string }) {
   if (line.startsWith("# ")) {
-    return (
-      <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 8, marginTop: 14 }}>
-        {line.slice(2)}
-      </h2>
-    );
+    return <h2 className="mb-2 mt-3.5 text-base font-bold first:mt-0">{line.slice(2)}</h2>
   }
   if (line.startsWith("## ")) {
-    return (
-      <h3 style={{ fontSize: 14, fontWeight: 600, marginBottom: 6, marginTop: 12, color: "var(--accent)" }}>
-        {line.slice(3)}
-      </h3>
-    );
+    return <h3 className="mb-1.5 mt-3 text-sm font-semibold text-primary first:mt-0">{line.slice(3)}</h3>
   }
   if (line.startsWith("### ")) {
     return (
-      <h4 style={{ fontSize: 13, fontWeight: 600, marginBottom: 4, marginTop: 10, color: "var(--text-muted)" }}>
+      <h4 className="mb-1 mt-2.5 text-[13px] font-semibold text-muted-foreground first:mt-0">
         {line.slice(4)}
       </h4>
-    );
+    )
   }
   if (line.startsWith("- ") || line.startsWith("* ")) {
     return (
-      <div style={{ display: "flex", gap: 8, marginBottom: 4, paddingLeft: 4 }}>
-        <span style={{ color: "var(--accent)", flexShrink: 0 }}>•</span>
-        <span style={{ fontSize: 13, lineHeight: 1.6, color: "var(--text)" }}>
+      <div className="mb-1 flex gap-2 pl-1">
+        <span className="shrink-0 text-primary">•</span>
+        <span className="text-[13px] leading-relaxed">
           <InlineMarkdown text={line.slice(2)} />
         </span>
       </div>
-    );
+    )
   }
-  if (line.match(/^\d+\./)) {
+  const ordered = line.match(/^(\d+)\.\s+(.*)/)
+  if (ordered) {
     return (
-      <div style={{ display: "flex", gap: 8, marginBottom: 4, paddingLeft: 4 }}>
-        <span style={{ color: "var(--accent)", flexShrink: 0, fontSize: 13 }}>{line.match(/^\d+/)![0]}.</span>
-        <span style={{ fontSize: 13, lineHeight: 1.6 }}>
-          <InlineMarkdown text={line.replace(/^\d+\.\s*/, "")} />
+      <div className="mb-1 flex gap-2 pl-1">
+        <span className="shrink-0 text-[13px] text-primary">{ordered[1]}.</span>
+        <span className="text-[13px] leading-relaxed">
+          <InlineMarkdown text={ordered[2]} />
         </span>
       </div>
-    );
+    )
   }
-  if (!line.trim()) return <div style={{ height: 8 }} />;
+  if (!line.trim()) return <div className="h-2" />
 
   return (
-    <p style={{ fontSize: 13, lineHeight: 1.7, marginBottom: 4, color: "var(--text)" }}>
+    <p className="mb-1 text-[13px] leading-relaxed">
       <InlineMarkdown text={line} />
     </p>
-  );
+  )
 }
 
 function InlineMarkdown({ text }: { text: string }) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
   return (
     <>
       {parts.map((part, i) => {
         if (part.startsWith("**") && part.endsWith("**")) {
-          return <strong key={i}>{part.slice(2, -2)}</strong>;
+          return <strong key={i}>{part.slice(2, -2)}</strong>
         }
         if (part.startsWith("`") && part.endsWith("`")) {
           return (
-            <code key={i} style={{
-              fontFamily: "monospace", fontSize: 12,
-              background: "var(--surface-2)", padding: "1px 5px",
-              borderRadius: 3, color: "#a78bfa",
-            }}>{part.slice(1, -1)}</code>
-          );
+            <code
+              key={i}
+              className="rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-violet-400"
+            >
+              {part.slice(1, -1)}
+            </code>
+          )
         }
-        return part;
+        return <span key={i}>{part}</span>
       })}
     </>
-  );
+  )
 }

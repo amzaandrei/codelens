@@ -2,10 +2,12 @@
   "name": "codelens",
   "private": true,
   "scripts": {
-    "setup": "npm run setup:mcp && npm run setup:web",
-    "setup:mcp": "cd mcp-server && npm install && npm run build",
+    "setup": "npm run build:servers && npm run setup:web",
+    "build:servers": "npm run build:analysis && npm run build:security",
+    "build:analysis": "cd mcp-server && npm install && npm run build",
+    "build:security": "cd mcp-server-security && npm install && npm run build",
     "setup:web": "cd web && npm install",
     "dev": "cd web && npm run dev",
-    "build": "npm run setup:mcp && cd web && npm run build"
+    "build": "npm run build:servers && cd web && npm run build"
   }
 }

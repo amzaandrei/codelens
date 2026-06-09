@@ -7,6 +7,14 @@ import path from "path";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+// Each entry is an independent MCP server. The route connects to all of them
+// and merges their tools into one set that Claude can call — this is the
+// "multi-server aggregation" the whole project is built to demonstrate.
+const MCP_SERVERS = [
+  { name: "analysis", entry: "../mcp-server/dist/index.js" },
+  { name: "security", entry: "../mcp-server-security/dist/index.js" },
+];
+
 export async function POST(req: NextRequest) {
   const { code } = await req.json();
 
@@ -21,53 +29,57 @@ export async function POST(req: NextRequest) {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
       };
 
-      let mcpClient: Client | null = null;
+      const clients: Client[] = [];
+      // Maps each tool name to the MCP client that owns it, so a tool call
+      // gets dispatched to the correct server.
+      const toolToClient = new Map<string, Client>();
+      const anthropicTools: Anthropic.Tool[] = [];
+      const connectedServers: string[] = [];
 
       try {
-        // Boot the MCP server as a subprocess
-        send({ type: "status", message: "Starting MCP server..." });
+        send({ type: "status", message: `Starting ${MCP_SERVERS.length} MCP servers...` });
 
-        const serverPath = path.resolve(
-          process.cwd(),
-          "../mcp-server/dist/index.js"
-        );
+        for (const server of MCP_SERVERS) {
+          const transport = new StdioClientTransport({
+            command: "node",
+            args: [path.resolve(process.cwd(), server.entry)],
+          });
+          const client = new Client({ name: "codelens-web", version: "1.0.0" }, {});
+          await client.connect(transport);
+          clients.push(client);
+          connectedServers.push(server.name);
 
-        const transport = new StdioClientTransport({
-          command: "node",
-          args: [serverPath],
-        });
-
-        mcpClient = new Client({ name: "codelens-web", version: "1.0.0" }, {});
-        await mcpClient.connect(transport);
-
-        // Fetch available tools from the MCP server
-        send({ type: "status", message: "Fetching tools from MCP server..." });
-        const { tools: mcpTools } = await mcpClient.listTools();
-
-        // Convert MCP tool definitions to Anthropic tool format
-        const anthropicTools: Anthropic.Tool[] = mcpTools.map((t) => ({
-          name: t.name,
-          description: t.description ?? "",
-          input_schema: t.inputSchema as Anthropic.Tool["input_schema"],
-        }));
+          const { tools } = await client.listTools();
+          for (const t of tools) {
+            toolToClient.set(t.name, client);
+            anthropicTools.push({
+              name: t.name,
+              description: t.description ?? "",
+              input_schema: t.inputSchema as Anthropic.Tool["input_schema"],
+            });
+          }
+        }
 
         send({
           type: "tools_loaded",
-          tools: mcpTools.map((t) => t.name),
+          servers: connectedServers,
+          tools: anthropicTools.map((t) => t.name),
         });
 
         const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+        const toolNames = anthropicTools.map((t) => t.name).join(", ");
 
         const messages: Anthropic.MessageParam[] = [
           {
             role: "user",
-            content: `You are a code analyst. Use the available tools to thoroughly analyze the following code.
-Call analyze_complexity, detect_code_smells, AND extract_structure — all three — then provide a comprehensive analysis with:
-1. A quality score and what it means
+            content: `You are a senior code reviewer with access to static-analysis tools served over MCP.
+Use EVERY available tool (${toolNames}) on the code below, then write a structured review with:
+1. An overall quality score and a security risk level
 2. Key metrics (LOC, functions, classes, complexity)
-3. Issues found, grouped by severity
-4. Top 3 actionable recommendations
-5. Overall verdict
+3. Quality issues, grouped by severity
+4. Security findings (hardcoded secrets, injection, weak crypto) with line numbers
+5. Top 3 prioritized, actionable recommendations
+6. Overall verdict
 
 Here is the code to analyze:
 
@@ -77,7 +89,7 @@ ${code}
           },
         ];
 
-        // Agentic loop: let Claude call tools until it's done
+        // Agentic loop: let Claude call tools across both servers until it's done.
         while (true) {
           const response = await anthropic.messages.create({
             model: "claude-sonnet-4-6",
@@ -86,18 +98,14 @@ ${code}
             messages,
           });
 
-          // Stream text content as it's decided
           for (const block of response.content) {
             if (block.type === "text") {
               send({ type: "text", text: block.text });
             }
           }
 
-          if (response.stop_reason === "end_turn") break;
-
           if (response.stop_reason !== "tool_use") break;
 
-          // Process tool calls via MCP server
           const toolUseBlocks = response.content.filter(
             (b): b is Anthropic.ToolUseBlock => b.type === "tool_use"
           );
@@ -105,43 +113,48 @@ ${code}
           const toolResults: Anthropic.ToolResultBlockParam[] = [];
 
           for (const toolUse of toolUseBlocks) {
-            send({
-              type: "tool_call",
-              tool: toolUse.name,
-              input: toolUse.input,
-            });
+            send({ type: "tool_call", tool: toolUse.name, input: toolUse.input });
 
-            const result = await mcpClient.callTool({
+            const client = toolToClient.get(toolUse.name);
+            if (!client) {
+              const msg = `No MCP server provides tool "${toolUse.name}"`;
+              send({ type: "tool_result", tool: toolUse.name, result: msg });
+              toolResults.push({
+                type: "tool_result",
+                tool_use_id: toolUse.id,
+                content: msg,
+                is_error: true,
+              });
+              continue;
+            }
+
+            const result = await client.callTool({
               name: toolUse.name,
               arguments: toolUse.input as Record<string, unknown>,
             });
 
+            const blocks = result.content as Array<{ type: string; text?: string }>;
+            const firstBlock = blocks?.[0];
             const resultText =
-              result.content[0] && "text" in result.content[0]
-                ? result.content[0].text
+              firstBlock && typeof firstBlock.text === "string"
+                ? firstBlock.text
                 : JSON.stringify(result.content);
 
             let parsedResult: unknown;
             try {
-              parsedResult = JSON.parse(resultText as string);
+              parsedResult = JSON.parse(resultText);
             } catch {
               parsedResult = resultText;
             }
 
-            send({
-              type: "tool_result",
-              tool: toolUse.name,
-              result: parsedResult,
-            });
-
+            send({ type: "tool_result", tool: toolUse.name, result: parsedResult });
             toolResults.push({
               type: "tool_result",
               tool_use_id: toolUse.id,
-              content: resultText as string,
+              content: resultText,
             });
           }
 
-          // Feed tool results back to Claude
           messages.push({ role: "assistant", content: response.content });
           messages.push({ role: "user", content: toolResults });
         }
@@ -153,7 +166,7 @@ ${code}
           message: err instanceof Error ? err.message : "Unknown error",
         });
       } finally {
-        await mcpClient?.close();
+        await Promise.allSettled(clients.map((c) => c.close()));
         controller.close();
       }
     },

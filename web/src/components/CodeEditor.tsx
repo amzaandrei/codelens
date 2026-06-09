@@ -1,35 +1,22 @@
-"use client";
+"use client"
 
 interface Props {
-  value: string;
-  onChange: (v: string) => void;
+  value: string
+  onChange: (v: string) => void
+  disabled?: boolean
 }
 
-export function CodeEditor({ value, onChange }: Props) {
+export function CodeEditor({ value, onChange, disabled }: Props) {
   return (
-    <div style={{ flex: 1, position: "relative" }}>
+    <div className="relative min-h-0 flex-1">
       <textarea
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        disabled={disabled}
         spellCheck={false}
         placeholder="Paste your code here…"
-        style={{
-          position: "absolute",
-          inset: 0,
-          width: "100%",
-          height: "100%",
-          background: "var(--bg)",
-          color: "var(--text)",
-          border: "none",
-          outline: "none",
-          resize: "none",
-          padding: "20px 24px",
-          fontFamily: '"SF Mono", "Fira Code", "Cascadia Code", monospace',
-          fontSize: 13,
-          lineHeight: 1.7,
-          tabSize: 2,
-        }}
+        className="absolute inset-0 h-full w-full resize-none bg-background px-6 py-5 font-mono text-[13px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60"
       />
     </div>
-  );
+  )
 }

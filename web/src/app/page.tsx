@@ -1,45 +1,42 @@
-"use client";
+"use client"
 
-import { useState, useRef } from "react";
-import { ToolCallPanel } from "@/components/ToolCallPanel";
-import { AnalysisResult } from "@/components/AnalysisResult";
-import { CodeEditor } from "@/components/CodeEditor";
+import { useRef, useState } from "react"
+import { Search, Server, Sparkles, Play, Loader2, Trash2, FileCode2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { ToolCallPanel } from "@/components/ToolCallPanel"
+import { AnalysisResult } from "@/components/AnalysisResult"
+import { CodeEditor } from "@/components/CodeEditor"
+import { ThemeToggle } from "@/components/theme-toggle"
 
 export type StreamEvent =
   | { type: "status"; message: string }
-  | { type: "tools_loaded"; tools: string[] }
+  | { type: "tools_loaded"; servers: string[]; tools: string[] }
   | { type: "tool_call"; tool: string; input: unknown }
   | { type: "tool_result"; tool: string; result: unknown }
   | { type: "text"; text: string }
   | { type: "done" }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string }
 
 const EXAMPLE_CODE = `import { useState, useEffect } from 'react';
+import crypto from 'crypto';
 
 // TODO: refactor this component
+const API_KEY = "sk-live-abc123def456ghi789jkl012mno345";
+
 function UserDashboard({ userId }: { userId: string }) {
   const [data, setData] = useState(null);
   const TIMEOUT = 5000;
-  const MAX_RETRIES = 3;
 
   useEffect(() => {
     async function fetchData() {
-      try {
-        const response = await fetch(\`/api/users/\${userId}\`);
-        if (response.ok) {
-          const json = await response.json();
-          if (json.status === 200) {
-            if (json.data) {
-              if (json.data.user) {
-                setData(json.data.user);
-                console.log('User loaded:', json.data.user);
-              }
-            }
-          }
-        }
-      } catch (e) {
-        console.error(e);
-      }
+      const query = \`SELECT * FROM users WHERE id = '\${userId}'\`;
+      const res = await fetch('/api/users?token=' + API_KEY);
+      const html = await res.text();
+      document.getElementById('out').innerHTML = html;
+      const sessionId = Math.random().toString(36).slice(2);
+      const hash = crypto.createHash('md5').update(userId).digest('hex');
+      console.log('loaded', query, sessionId, hash);
     }
     fetchData();
   }, [userId]);
@@ -49,7 +46,7 @@ function UserDashboard({ userId }: { userId: string }) {
     for (let i = 0; i < items.length; i++) {
       for (let j = 0; j < items[i].tags.length; j++) {
         if (items[i].tags[j].active) {
-          result.push(items[i]);
+          result.push(eval(items[i].expr));
         }
       }
     }
@@ -57,27 +54,26 @@ function UserDashboard({ userId }: { userId: string }) {
   }
 
   if (!data) return <div>Loading...</div>;
-  return <div>{JSON.stringify(data)}</div>;
+  return <div dangerouslySetInnerHTML={{ __html: data }} />;
 }
 
 export default UserDashboard;
-`;
+`
 
 export default function Home() {
-  const [code, setCode] = useState(EXAMPLE_CODE);
-  const [events, setEvents] = useState<StreamEvent[]>([]);
-  const [analysisText, setAnalysisText] = useState("");
-  const [loading, setLoading] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const [code, setCode] = useState(EXAMPLE_CODE)
+  const [events, setEvents] = useState<StreamEvent[]>([])
+  const [analysisText, setAnalysisText] = useState("")
+  const [loading, setLoading] = useState(false)
+  const abortRef = useRef<AbortController | null>(null)
 
   async function runAnalysis() {
-    if (!code.trim()) return;
+    if (!code.trim()) return
 
-    setEvents([]);
-    setAnalysisText("");
-    setLoading(true);
-
-    abortRef.current = new AbortController();
+    setEvents([])
+    setAnalysisText("")
+    setLoading(true)
+    abortRef.current = new AbortController()
 
     try {
       const res = await fetch("/api/analyze", {
@@ -85,175 +81,126 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code }),
         signal: abortRef.current.signal,
-      });
+      })
 
-      const reader = res.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
+      if (!res.ok || !res.body) {
+        const msg = await res.text().catch(() => "Request failed")
+        setEvents((prev) => [...prev, { type: "error", message: msg }])
+        return
+      }
+
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ""
 
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
+        const { done, value } = await reader.read()
+        if (done) break
 
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n\n");
-        buffer = lines.pop() ?? "";
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split("\n\n")
+        buffer = lines.pop() ?? ""
 
         for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
+          if (!line.startsWith("data: ")) continue
           try {
-            const event: StreamEvent = JSON.parse(line.slice(6));
+            const event: StreamEvent = JSON.parse(line.slice(6))
             if (event.type === "text") {
-              setAnalysisText((prev) => prev + event.text);
+              setAnalysisText((prev) => prev + event.text)
             } else {
-              setEvents((prev) => [...prev, event]);
+              setEvents((prev) => [...prev, event])
             }
-          } catch {}
+          } catch {
+            /* ignore partial frames */
+          }
         }
       }
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
-        setEvents((prev) => [...prev, { type: "error", message: String(err) }]);
+        setEvents((prev) => [...prev, { type: "error", message: String(err) }])
       }
     } finally {
-      setLoading(false);
+      setLoading(false)
     }
   }
 
-  const hasResults = analysisText || events.some((e) => e.type === "tool_result");
+  const hasResults = analysisText !== "" || events.some((e) => e.type === "tool_result" || e.type === "error")
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+    <div className="flex h-screen flex-col bg-background">
       {/* Header */}
-      <header style={{
-        borderBottom: "1px solid var(--border)",
-        padding: "16px 32px",
-        display: "flex",
-        alignItems: "center",
-        gap: "12px",
-        background: "var(--surface)",
-      }}>
-        <div style={{
-          width: 32, height: 32, borderRadius: 8,
-          background: "var(--accent)",
-          display: "flex", alignItems: "center", justifyContent: "center",
-          fontSize: 16,
-        }}>🔍</div>
+      <header className="flex items-center gap-3 border-b px-6 py-3">
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+          <Search className="h-5 w-5" />
+        </div>
         <div>
-          <h1 style={{ fontSize: 18, fontWeight: 700, letterSpacing: "-0.3px" }}>CodeLens</h1>
-          <p style={{ fontSize: 12, color: "var(--text-muted)" }}>
+          <h1 className="text-base font-bold tracking-tight">CodeLens</h1>
+          <p className="text-xs text-muted-foreground">
             AI-powered analysis via Model Context Protocol
           </p>
         </div>
-        <div style={{ marginLeft: "auto", display: "flex", gap: 8, alignItems: "center" }}>
-          <span style={{
-            fontSize: 11, padding: "3px 8px", borderRadius: 4,
-            background: "var(--accent-glow)", color: "var(--accent)",
-            border: "1px solid var(--accent)",
-          }}>MCP Server</span>
-          <span style={{
-            fontSize: 11, padding: "3px 8px", borderRadius: 4,
-            background: "rgba(34,197,94,0.1)", color: "var(--green)",
-            border: "1px solid var(--green)",
-          }}>Claude claude-sonnet-4-6</span>
+        <div className="ml-auto flex items-center gap-2">
+          <Badge variant="outline" className="gap-1.5 border-primary/40 text-primary">
+            <Server className="h-3 w-3" /> 2 MCP Servers
+          </Badge>
+          <Badge variant="outline" className="gap-1.5 hidden sm:flex">
+            <Sparkles className="h-3 w-3" /> Claude Sonnet 4.6
+          </Badge>
+          <ThemeToggle />
         </div>
       </header>
 
-      <div style={{
-        flex: 1, display: "grid",
-        gridTemplateColumns: hasResults ? "1fr 1fr" : "1fr",
-        gridTemplateRows: "1fr",
-        gap: 0,
-      }}>
-        {/* Left: code input */}
-        <div style={{
-          display: "flex", flexDirection: "column",
-          borderRight: hasResults ? "1px solid var(--border)" : "none",
-        }}>
-          <div style={{
-            padding: "16px 24px 12px",
-            borderBottom: "1px solid var(--border)",
-            display: "flex", alignItems: "center", justifyContent: "space-between",
-          }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
-              INPUT CODE
+      {/* Body */}
+      <div className={`grid min-h-0 flex-1 ${hasResults ? "lg:grid-cols-2" : "grid-cols-1"}`}>
+        {/* Input panel */}
+        <section className={`flex min-h-0 flex-col ${hasResults ? "border-b lg:border-b-0 lg:border-r" : ""}`}>
+          <div className="flex items-center justify-between border-b px-5 py-3">
+            <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              <FileCode2 className="h-3.5 w-3.5" /> Input code
             </span>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                onClick={() => setCode("")}
-                style={{
-                  padding: "6px 12px", borderRadius: 6, fontSize: 12,
-                  background: "transparent", border: "1px solid var(--border)",
-                  color: "var(--text-muted)", cursor: "pointer",
-                }}
-              >
-                Clear
-              </button>
-              <button
-                onClick={() => setCode(EXAMPLE_CODE)}
-                style={{
-                  padding: "6px 12px", borderRadius: 6, fontSize: 12,
-                  background: "transparent", border: "1px solid var(--border)",
-                  color: "var(--text-muted)", cursor: "pointer",
-                }}
-              >
+            <div className="flex items-center gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setCode("")} disabled={loading}>
+                <Trash2 className="h-3.5 w-3.5" /> Clear
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setCode(EXAMPLE_CODE)} disabled={loading}>
                 Load example
-              </button>
-              <button
-                onClick={runAnalysis}
-                disabled={loading || !code.trim()}
-                style={{
-                  padding: "6px 16px", borderRadius: 6, fontSize: 13, fontWeight: 600,
-                  background: loading ? "var(--surface-2)" : "var(--accent)",
-                  border: "none", color: loading ? "var(--text-muted)" : "white",
-                  cursor: loading ? "not-allowed" : "pointer",
-                  display: "flex", alignItems: "center", gap: 6,
-                }}
-              >
+              </Button>
+              <Button size="sm" onClick={runAnalysis} disabled={loading || !code.trim()}>
                 {loading ? (
                   <>
-                    <span style={{
-                      width: 12, height: 12, borderRadius: "50%",
-                      border: "2px solid var(--text-muted)",
-                      borderTopColor: "var(--text)",
-                      display: "inline-block",
-                      animation: "spin 0.8s linear infinite",
-                    }} />
-                    Analyzing…
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> Analyzing…
                   </>
-                ) : "Analyze →"}
-              </button>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5" /> Analyze
+                  </>
+                )}
+              </Button>
             </div>
           </div>
-          <CodeEditor value={code} onChange={setCode} />
-        </div>
+          <CodeEditor value={code} onChange={setCode} disabled={loading} />
+        </section>
 
-        {/* Right: results */}
+        {/* Results panel */}
         {hasResults && (
-          <div style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
-            <div style={{
-              padding: "16px 24px 12px",
-              borderBottom: "1px solid var(--border)",
-              display: "flex", alignItems: "center", gap: 8,
-            }}>
-              <span style={{ fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
-                ANALYSIS
+          <section className="flex min-h-0 flex-col">
+            <div className="flex items-center gap-2 border-b px-5 py-3">
+              <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Analysis
               </span>
               {loading && (
-                <span style={{ fontSize: 12, color: "var(--accent)" }}>● live</span>
+                <span className="flex items-center gap-1.5 text-xs text-primary">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" /> live
+                </span>
               )}
             </div>
-            <div style={{ flex: 1, overflow: "auto", padding: 24, display: "flex", flexDirection: "column", gap: 20 }}>
+            <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-5">
               <ToolCallPanel events={events} />
               {analysisText && <AnalysisResult text={analysisText} />}
             </div>
-          </div>
+          </section>
         )}
       </div>
-
-      <style>{`
-        @keyframes spin { to { transform: rotate(360deg); } }
-      `}</style>
     </div>
-  );
+  )
 }
